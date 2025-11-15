@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Вгадай персонажа — P2P (PeerJS)</title>
+<style>
+  :root{--bg:#0f1620;--card:#11141a;--accent:#ffcc00;--muted:#9aa6b2}
+  body{font-family:Inter,Segoe UI,system-ui,Arial,sans-serif;background:var(--bg);color:#fff;margin:0;padding:18px;min-height:100vh}
+  .wrap{max-width:980px;margin:0 auto}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  h1{color:var(--accent);font-size:20px;margin:0}
+  .controls{background:var(--card);padding:12px;border-radius:10px;margin-top:12px}
+  .row{display:flex;gap:8px;align-items:center}
+  button{background:var(--accent);border:none;padding:8px 12px;border-radius:8px;cursor:pointer;color:#000}
+  input, textarea, select{background:#0b0d10;border:1px solid #222;color:#fff;padding:8px;border-radius:8px}
+  .small{font-size:13px;color:var(--muted)}
+  .characters{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px;margin-top:12px}
+  .character{background:#0b0d10;padding:8px;border-radius:8px;display:flex;flex-direction:column;align-items:center;gap:8px}
+  .character img{width:92px;height:92px;object-fit:cover;border-radius:8px}
+  .crossed img{opacity:.28;transform:scale(.98);filter:grayscale(80%);border:2px solid rgba(255,0,0,.12)}
+  .chat{height:200px;overflow:auto;background:#08090b;padding:8px;border-radius:8px;border:1px solid #111;margin-top:8px}
+  .msg{padding:6px;border-radius:8px;margin-bottom:6px}
+  .msg.me{background:#112a14;color:#bff7c4}
+  .msg.other{background:#0d1a29}
+  footer{margin-top:16px;color:var(--muted);font-size:13px}
+  .status{font-size:13px;color:var(--muted)}
+  .controls-grid{display:grid;grid-template-columns:1fr 220px;gap:12px}
+  .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Вгадай персонажа — играть вдвоём (P2P)</h1>
+    <div class="small">Без регистрации — бесплатно</div>
+  </header>
+  <div class="controls">
+    <div class="controls-grid">
+      <div>
+        <div class="row" style="margin-bottom:8px;gap:10px">
+          <button id="createBtn">Создать комнату</button>
+          <button id="connectBtn">Войти в комнату</button>
+          <input id="connectInput" placeholder="ID комнаты" style="width:160px"/>
+          <button id="copyIdBtn">Копировать ID</button>
+        </div>
+        <div class="row" style="gap:12px;align-items:center">
+          <div class="small">Мой Peer ID:</div>
+          <div id="myId" class="small" style="font-weight:600">—</div>
+        </div>
+        <div class="row" style="gap:12px;align-items:center;margin-top:6px">
+          <div class="small">Статус соединения:</div>
+          <div id="status" class="small">нет</div>
+        </div>
+        <div style="margin-top:10px" class="actions">
+          <input type="file" id="fileInput" accept="image/*" multiple>
+          <button id="sendFilesBtn">Загрузить и отправить</button>
+          <button id="clearBtn" style="background:#d9534f">Очистить все (локально и у партнёра)</button>
+        </div>
+        <div style="margin-top:8px" class="small">Подключитесь друг к другу: один нажимает "Создать комнату" и копирует ID, другой вводит его в поле и нажимает "Войти в комнату".</div>
+      </div>
+      <div style="background:#0b0d10;padding:10px;border-radius:8px">
+        <div class="small"><strong>Игрок в комнате:</strong></div>
+        <div id="peerList" class="small" style="margin-top:6px">—</div>
+        <div style="margin-top:8px">
+          <div class="small"><strong>Мой выбор:</strong></div>
+          <div id="myChoice" class="small" style="margin-top:6px">—</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="controls" style="margin-top:12px">
+    <div style="display:flex;gap:12px;align-items:flex-start">
+      <div style="flex:1">
+        <div class="small">Картинки (нажми «X» чтобы зачеркнуть локально у себя, «Выбрать» — пометить свой персонаж)</div>
+        <div id="characters" class="characters"></div>
+      </div>
+      <div style="width:360px">
+        <div class="small">Чат / Вопросы</div>
+        <div id="chat" class="chat"></div>
+        <div style="margin-top:8px">
+          <textarea id="question" rows="2" placeholder="Задай вопрос..." style="width:100%"></textarea>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <button id="sendQuestion">Отправить вопрос</button>
+            <button id="yesBtn" style="background:#2db84d">Да</button>
+            <button id="noBtn" style="background:#b32b2b">Нет</button>
+            <button id="revealBtn" style="background:#888">Показать выборы</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <footer>
+    <div class="status small">Используется PeerJS по умолчанию. Картинки передаются как dataURL — подходят для небольшого набора изображений. Зачёркивание теперь локальное: каждый видит только свои зачёркивания.</div>
+  </footer>
+</div>
+<!-- PeerJS from unpkg -->
+<script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
+<script>
+/*
+  Полная P2P-версия игры "Вгадай персонажа".
+  Логика: один создает комнату -> его Peer ID = roomId.
+  Другой подключается к этому ID. Сообщения — JSON с полем "type".
+  Типы сообщений: "sync_images","add_image","toggle_cross","choose","question","answer","chat","clear","sync_request","sync_state"
+  Модификация: зачёркивание (crossed) теперь локальное, не синхронизируется между игроками.
+*/
+const createBtn = document.getElementById('createBtn');
+const connectBtn = document.getElementById('connectBtn');
+const connectInput = document.getElementById('connectInput');
+const copyIdBtn = document.getElementById('copyIdBtn');
+const myIdEl = document.getElementById('myId');
+const statusEl = document.getElementById('status');
+const fileInput = document.getElementById('fileInput');
+const sendFilesBtn = document.getElementById('sendFilesBtn');
+const charactersDiv = document.getElementById('characters');
+const chatDiv = document.getElementById('chat');
+const sendQuestionBtn = document.getElementById('sendQuestion');
+const yesBtn = document.getElementById('yesBtn');
+const noBtn = document.getElementById('noBtn');
+const clearBtn = document.getElementById('clearBtn');
+const revealBtn = document.getElementById('revealBtn');
+const peerListDiv = document.getElementById('peerList');
+const myChoiceDiv = document.getElementById('myChoice');
+const questionInput = document.getElementById('question');
+let peer = null;
+let conn = null;
+let isHost = false;
+let images = []; // {id, data}
+let crossed = {}; // {imgId: true/false} - теперь локальный
+let choices = {}; // {peerId: imgId}
+let peers = []; // connected peer ids
+let localId = null;
+// utils
+function genId(len=6){
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let s=''; for(let i=0;i<len;i++) s+=chars[Math.floor(Math.random()*chars.length)];
+  return s;
+}
+function logStatus(s){ statusEl.textContent = s; }
+function addChat(text, who='other', system=false){
+  const d = document.createElement('div');
+  d.className = 'msg ' + (system ? '' : (who === 'me' ? 'me' : 'other'));
+  d.innerHTML = `<div style="font-size:12px;color:var(--muted)">${system ? '' : (who === 'me' ? 'Ты' : 'Друг')}</div><div style="margin-top:4px">${escapeHtml(text)}</div>`;
+  chatDiv.appendChild(d); chatDiv.scrollTop = chatDiv.scrollHeight;
+}
+function escapeHtml(s){ if(!s) return ''; return s.replace(/[&<>'"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":"&#39;",'"':'&quot;'}[c])); }
+function sendMessage(obj){
+  if(!conn || conn.open === false) { addChat('Нет соединения — сообщение не отправлено', 'system', true); return; }
+  conn.send(JSON.stringify(obj));
+}
+function broadcastState(){
+  // host can respond to sync_request with full state
+  // Убрали crossed из синхронизации
+  const obj = { type:'sync_state', images, choices };
+  sendMessage(obj);
+}
+function render(){
+  // images
+  charactersDiv.innerHTML = '';
+  images.forEach((it, idx)=>{
+    const div = document.createElement('div');
+    div.className = 'character' + (crossed[it.id] ? ' crossed' : '');
+    div.innerHTML = `<img src="${it.data}" alt="img"><div style="font-size:12px;color:var(--muted)">#${idx+1}</div>
+      <div style="display:flex;gap:6px;margin-top:6px">
+        <button data-id="${it.id}" class="crossBtn">X</button>
+        <button data-id="${it.id}" class="pickBtn">Выбрать</button>
+      </div>`;
+    charactersDiv.appendChild(div);
+  });
+  // attach handlers
+  document.querySelectorAll('.crossBtn').forEach(b=>{
+    b.onclick = e=>{
+      const id = e.target.getAttribute('data-id');
+      crossed[id] = !crossed[id];
+      render();
+      // Убрали отправку toggle_cross - теперь локально
+    };
+  });
+  document.querySelectorAll('.pickBtn').forEach(b=>{
+    b.onclick = e=>{
+      const id = e.target.getAttribute('data-id');
+      choices[localId] = id;
+      myChoiceDiv.textContent = '#' + (images.findIndex(x=>x.id===id)+1);
+      sendMessage({ type:'choose', imgId: id, by: localId });
+    };
+  });
+  // peers list
+  peerListDiv.innerHTML = peers.length ? peers.map(p=> (p===localId? '<strong>Ты</strong>':'Игрок') + ' ('+p.substr(0,6)+')').join('<br>') : '<span class="small">Нет подключенных</span>';
+}
+// create peer as host (room id = generated id)
+createBtn.onclick = ()=>{
+  if(peer) { peer.destroy(); peer = null; conn = null; peers = []; }
+  const roomId = genId(6);
+  isHost = true;
+  peer = new Peer(roomId); // peer id = roomId
+  localId = roomId;
+  myIdEl.textContent = localId;
+  logStatus('создан. Ждём подключений...');
+  bindPeerEvents();
+};
+// connect as client to host id
+connectBtn.onclick = ()=>{
+  const id = (connectInput.value || '').trim();
+  if(!id){ alert('Введи ID комнаты'); return; }
+  if(peer){ peer.destroy(); peer=null; conn=null; peers=[]; }
+  isHost = false;
+  peer = new Peer(); // auto id
+  peer.on('open', idAuto=>{
+    localId = idAuto;
+    myIdEl.textContent = localId;
+    // connect to host
+    conn = peer.connect(id, { reliable:true });
+    conn.on('open', ()=> {
+      logStatus('подключено к ' + id);
+      peers = [id, localId];
+      render();
+      // send sync request
+      sendMessage({ type:'sync_request', from: localId });
+    });
+    bindConnEvents();
+  });
+  bindPeerEvents();
+};
+// copy id
+copyIdBtn.onclick = ()=>{
+  const id = myIdEl.textContent;
+  if(id && id!=='—') navigator.clipboard.writeText(id).then(()=> alert('ID скопирован'));
+};
+// attach main peer events (incoming connections)
+function bindPeerEvents(){
+  if(!peer) return;
+  peer.on('open', id=>{
+    localId = id;
+    myIdEl.textContent = localId;
+  });
+  peer.on('connection', c=>{
+    // когда хост получает подключение
+    conn = c;
+    conn.on('open', ()=>{
+      logStatus('подключён игрок: ' + c.peer);
+      peers = [c.peer, localId];
+      render();
+      // host должен отправить своё состояние
+      sendMessage({ type:'sync_state', images, choices }); // убрали crossed
+    });
+    bindConnEvents();
+  });
+  peer.on('error', err=>{
+    console.error('Peer error', err);
+    alert('Peer error: ' + (err && err.message? err.message : err));
+    logStatus('ошибка');
+  });
+  peer.on('disconnected', ()=> logStatus('disconnected'));
+  peer.on('close', ()=> logStatus('closed'));
+}
+// bind connection events for data channel
+function bindConnEvents(){
+  if(!conn) return;
+  conn.on('data', data=>{
+    try{
+      const obj = JSON.parse(data);
+      handleMessage(obj);
+    }catch(e){
+      console.warn('Не JSON:', e, data);
+    }
+  });
+  conn.on('close', ()=>{
+    addChat('Соединение закрыто', 'system', true);
+    logStatus('закрыто');
+    peers = peers.filter(p=>p!==conn.peer);
+    render();
+  });
+}
+// file sending: read files and add to local images + send "add_image" for each
+sendFilesBtn.onclick = ()=> {
+  const files = Array.from(fileInput.files || []);
+  if(!files.length){ alert('Выбери файлы'); return; }
+  // read sequentially to avoid huge memory spikes
+  (async ()=>{
+    for(const f of files){
+      const data = await readFileAsDataURL(f);
+      const id = 'img_' + Date.now() + '_' + Math.random().toString(36).slice(2,8);
+      const obj = { id, data };
+      images.push(obj);
+      render();
+      sendMessage({ type:'add_image', image: obj });
+      await sleep(120); // небольшая пауза
+    }
+    fileInput.value = '';
+  })();
+};
+function readFileAsDataURL(file){
+  return new Promise((res,rej)=>{
+    const r = new FileReader();
+    r.onload = ()=> res(r.result);
+    r.onerror = e=> rej(e);
+    r.readAsDataURL(file);
+  });
+}
+function sleep(ms){ return new Promise(r=>setTimeout(r, ms)); }
+// message handler
+function handleMessage(obj){
+  if(!obj || !obj.type) return;
+  switch(obj.type){
+    case 'sync_request':
+      // guest asks for state -> host responds with sync_state
+      if(isHost){
+        sendMessage({ type:'sync_state', images, choices }); // убрали crossed
+      }
+      break;
+    case 'sync_state':
+      // we receive full state from host (guest or new peer)
+      if(obj.images) images = obj.images;
+      // Убрали crossed
+      if(obj.choices) choices = obj.choices;
+      addChat('Синхронизировано состояние комнаты', 'system', true);
+      render();
+      break;
+    case 'add_image':
+      // add image if not exist
+      if(!images.find(x=>x.id===obj.image.id)){
+        images.push(obj.image);
+        render();
+        addChat('Партнёр добавил картинку', 'other');
+      }
+      break;
+    case 'toggle_cross':
+      // Убрали обработку toggle_cross - теперь локально
+      break;
+    case 'choose':
+      choices = choices || {};
+      choices[obj.by] = obj.imgId;
+      addChat('Партнёр сделал выбор', 'other');
+      render();
+      break;
+    case 'question':
+      // show question as chat + set awaiting answer
+      addChat('Вопрос: ' + obj.text, 'other');
+      // store current question locally
+      window._currentQuestion = obj;
+      break;
+    case 'answer':
+      addChat('Ответ: ' + obj.value, 'other');
+      // also push system note
+      addChat(`Ответ на вопрос "${obj.origText}": ${obj.value}`, 'system', true);
+      break;
+    case 'chat':
+      addChat(obj.text, 'other');
+      break;
+    case 'clear':
+      images = []; crossed = {}; choices = {};
+      render();
+      addChat('Партнёр очистил поле', 'system', true);
+      break;
+    default:
+      console.warn('Unknown message', obj);
+  }
+}
+// send question
+sendQuestionBtn.onclick = ()=>{
+  const txt = questionInput.value.trim();
+  if(!txt) return;
+  addChat('Вопрос: ' + txt, 'me');
+  sendMessage({ type:'question', text: txt, from: localId, ts: Date.now() });
+  window._currentQuestion = { text: txt, from: localId, ts: Date.now() };
+  questionInput.value = '';
+};
+// answer yes/no
+yesBtn.onclick = ()=> answerCur('Да');
+noBtn.onclick = ()=> answerCur('Нет');
+function answerCur(val){
+  const q = window._currentQuestion;
+  if(!q){ alert('Нет активного вопроса (сначала партнёр должен отправить вопрос)'); return; }
+  addChat('Ответ: ' + val, 'me');
+  sendMessage({ type:'answer', value: val, by: localId, origText: q.text });
+  // clear local currentQuestion
+  window._currentQuestion = null;
+}
+// clear action
+clearBtn.onclick = ()=>{
+  if(!confirm('Очистить все картинки для обоих игроков?')) return;
+  images = []; crossed = {}; choices = {};
+  render();
+  sendMessage({ type:'clear' });
+};
+// reveal choices
+revealBtn.onclick = ()=>{
+  // show choices for both
+  let s = 'Выборы:\n';
+  if(Object.keys(choices || {}).length === 0) s += 'Никто не выбрал';
+  else {
+    for(const k of Object.keys(choices)){
+      const cid = choices[k];
+      const idx = images.findIndex(x=>x.id===cid);
+      s += `${k === localId ? 'Ты' : 'Игрок('+k.substr(0,6)+')'} -> ${ cid ? ('#'+(idx+1)) : '—'}\n`;
+    }
+  }
+  alert(s);
+};
+// small helper: also implement manual "send text chat" via question area pressed with Ctrl+Enter => treat as normal chat
+questionInput.addEventListener('keydown', (e)=>{
+  if(e.key === 'Enter' && e.ctrlKey){
+    const txt = questionInput.value.trim();
+    if(!txt) return;
+    addChat(txt, 'me');
+    sendMessage({ type:'chat', text: txt, from: localId, ts: Date.now() });
+    questionInput.value = '';
+  }
+});
+// when page unload -> destroy peer
+window.addEventListener('beforeunload', ()=>{
+  try{ if(peer) peer.destroy(); }catch(e){}
+});
+// initial render
+render();
+// Notes for reliability:
+// - если большой файл не отправляется, уменьшите размер картинок (компрессор на телефоне).
+// - если соединение не устанавливается, попробуйте открыть страницу в другом браузере или отключить VPN.
+</script>
+</body>
+</html>
